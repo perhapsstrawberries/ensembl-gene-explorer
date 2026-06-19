@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Ensembl Gene Explorer</title>
+  <!-- jQuery -->
+  <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
+  <!-- Google Charts -->
+  <script src="https://www.gstatic.com/charts/loader.js"></script>
+  <script>
+    google.charts.load('current', { 'packages': ['corechart'] });
+  </script>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 30px; max-width: 1000px; }
+    h1 { color: #2c3e50; }
+    h2 { color: #34495e; border-bottom: 2px solid #bdc3c7; padding-bottom: 4px; }
+    hr { border: none; border-top: 1px solid #ddd; margin: 30px 0; }
+    .summary { background: #eaf4fb; border-left: 4px solid #2980b9;
+               padding: 10px 16px; border-radius: 4px; margin-bottom: 20px; }
+    .examples { color: #555; font-style: italic; font-size: 0.9em; margin: 4px 0 10px; }
+    .hint { color: #555; font-size: 0.9em; margin: 4px 0 10px; }
+    .error { color: #c0392b; font-weight: bold; margin-top: 10px; }
+    input[type="text"] { padding: 5px 8px; font-size: 1em; border: 1px solid #aaa;
+                         border-radius: 3px; }
+    button { padding: 6px 14px; font-size: 1em; background: #2980b9; color: #fff;
+             border: none; border-radius: 3px; cursor: pointer; margin-left: 8px; }
+    button:hover { background: #1f618d; }
+    #histogram_div { margin-top: 16px; min-height: 0; }
+    #table_div { margin-top: 16px; }
+    table { border-collapse: collapse; margin-top: 8px; }
+    th, td { border: 1px solid #aaa; padding: 10px 18px; text-align: left; }
+    th { background: #d6eaf8; }
+    tr:nth-child(even) td { background: #f4f9fd; }
+    .table-title { font-weight: bold; margin-bottom: 4px; }
+  </style>
+</head>
+<body>
+
+<h1>Ensembl Gene Explorer</h1>
+<div class="summary">
+  <p>This page queries the public <strong>Ensembl REST API</strong> without reloading
+  the page (AJAX). <strong>Section 1</strong> draws a Google Charts histogram of the
+  exon lengths of any gene you name. <strong>Section 2</strong> lists that gene's
+  transcripts (id, biotype, mature length) in a sorted table. No API key required.</p>
+</div>
+
+<hr>
+
+<!-- ════════════ SECTION 1 — Exon-length histogram ════════════ -->
+<h2>Exon-length Distribution</h2>
+<p>Enter a gene symbol to see a histogram of its exon lengths.</p>
+<p class="examples">Examples: <strong>TP53</strong> &nbsp;|&nbsp; <strong>BRCA2</strong> &nbsp;|&nbsp; <strong>APOE</strong></p>
+
+Gene symbol:&nbsp;
+<input type="text" id="hist_gene" size="24" placeholder="e.g. TP53">
+<button id="histogram_btn">exon-length histogram</button>
+<div id="histogram_div"></div>
+
+<hr>
+
+<!-- ════════════ SECTION 2 — Transcript table ════════════ -->
+<h2>Transcript Table</h2>
+<p>Enter a gene symbol to list its transcripts, longest first.</p>
+<p class="hint">Allowed: letters, digits, dash, dot &nbsp;|&nbsp; species defaults to human</p>
+
+Gene symbol:&nbsp;
+<input type="text" id="tx_gene" size="24" placeholder="e.g. BRCA2">
+<button id="table_btn">list transcripts</button>
+<div id="table_div"></div>
+
+<script>
+  // accepts letters/digits/dash/dot, 1–30 chars (matches server-side validation)
+  const GENE_PATTERN = /^[A-Za-z0-9.\-]{1,30}$/;
+
+  $(document).ready(function () {
+
+    /* ── Histogram ── */
+    $('#histogram_btn').click(function () {
+      let gene = $('#hist_gene').val().trim();
+      if (!GENE_PATTERN.test(gene)) {
+        alert('Please enter a valid gene symbol (letters, digits, dash or dot).');
+        return;
+      }
+      $('#histogram_div').empty();  // clear stale result/error first
+      $.get("{{ url_for('exon_histogram') }}", { gene: gene }, function (data) {
+        if (!data || data.length === 0) {
+          $('#histogram_div').html(
+            `<p class="error">No exon data found for gene ${gene}.</p>`);
+        } else {
+          drawHistogram(data, gene);
+        }
+      }, 'json');
+    });
+
+    /* ── Transcript table ── */
+    $('#table_btn').click(function () {
+      let gene = $('#tx_gene').val().trim();
+      if (!GENE_PATTERN.test(gene)) {
+        alert('Please enter a valid gene symbol (letters, digits, dash or dot).');
+        return;
+      }
+      $('#table_div').empty();
+      $.get("{{ url_for('transcripts') }}", { gene: gene }, function (data) {
+        if (!data || data.length === 0) {
+          $('#table_div').html(
+            `<p class="error">No transcripts found for gene ${gene}.</p>`);
+        } else {
+          buildTable(data, gene);
+        }
+      }, 'json');
+    });
+  });
+
+  function drawHistogram(lengths, gene) {
+    let data = new google.visualization.DataTable();
+    data.addColumn('string', 'Exon');
+    data.addColumn('number', 'Length (bp)');
+    for (let i = 0; i < lengths.length; i++) data.addRow(['exon', lengths[i]]);
+
+    let options = {
+      title: `Exon-length distribution for ${gene} (${lengths.length} unique exons)`,
+      hAxis: { title: 'Exon length (bp)' },
+      vAxis: { title: 'Frequency' },
+      legend: { position: 'none' },
+      colors: ['#2980b9'],
+      width: 900, height: 500
+    };
+    new google.visualization.Histogram(document.getElementById('histogram_div'))
+      .draw(data, options);
+  }
+
+  function buildTable(rows, gene) {
+    let html = `<p class="table-title">Transcripts of ${gene} (longest first)</p>`;
+    html += `<table><thead><tr><th>Transcript ID</th><th>Biotype</th>
+             <th>Mature length (bp)</th></tr></thead><tbody>`;
+    for (let r of rows) {
+      html += `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2].toLocaleString()}</td></tr>`;
+    }
+    html += `</tbody></table>`;
+    $('#table_div').html(html);
+  }
+</script>
+</body>
+</html>
